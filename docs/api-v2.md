@@ -218,3 +218,10 @@ An alert fires when 5 or fewer codes are left and buyers are still waiting. Hook
   (Google withheld it). TDS (194-O) and tax on Google's fee are kept apart as `TaxCredit`, not a cost.
 - Campaigns switch to their last-7-days verdict only with at least ₹500 spent in those 7 days. Auto-stop checks
   its spend floor against the same window as the ROAS it uses (`judge_spend_paise`), falling back to lifetime.
+
+## Website and report (2026-12-23)
+- `GET /v1/report?days=1..365` → the last N days (IST) against the N before: `current`, `previous`, `all_time`, `series` (one row per day),
+  `products`, `videos`, `channels`, `ads`, `sources`. `null` means no source has reported that number; it is not zero.
+- `POST /v1/web/login {"token"}` sets the `ampli_session` cookie (30 days, HttpOnly, SameSite=Strict); `POST /v1/web/logout`;
+  `GET /v1/web/session` → `{"signed_in"}`. The cookie works on every owner endpoint; writes also need the `X-Ampli-Web: 1` header.
+- A request with no token at all answers 401 without counting as a wrong guess.

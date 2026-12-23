@@ -1,9 +1,9 @@
 name: server
 on:
   push:
-    paths: ["server/**", ".github/workflows/server.yml"]
+    paths: ["server/**", "web/**", ".github/workflows/server.yml"]
   pull_request:
-    paths: ["server/**", ".github/workflows/server.yml"]
+    paths: ["server/**", "web/**", ".github/workflows/server.yml"]
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -22,6 +22,8 @@ jobs:
       - run: go vet ./...
       - run: go test ./... -count=1
         env: { TEST_DATABASE_URL: "postgres://ampli:ampli@localhost:5432/ampli_test?sslmode=disable" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
       - run: make lambda
       - uses: actions/upload-artifact@v4
         with: { name: ampli-owner-lambda, path: server/build/ampli-owner-lambda.zip }

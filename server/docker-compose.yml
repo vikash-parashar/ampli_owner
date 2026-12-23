@@ -14,10 +14,11 @@ services:
       interval: 2s
       retries: 20
   api:
-    build: .
+    build: { context: .., dockerfile: server/Dockerfile }
     environment:
       DATABASE_URL: postgres://ampli:ampli@db:5432/ampli_owner?sslmode=disable
       OWNER_TOKEN: ${OWNER_TOKEN:-local-dev-owner-token-change-me}
+      YOUTUBE_CHANNEL_ID: UCoVDcJ2L0ErjzTNvkOgfYZA
     ports: ["8080:8080"]
     depends_on:
       db: { condition: service_healthy }

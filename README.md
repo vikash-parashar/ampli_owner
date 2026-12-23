@@ -8,6 +8,8 @@ Meta (Facebook + Instagram), TikTok and Google Ads (YouTube, Play, Search) campa
 | Folder | What |
 | --- | --- |
 | `android/` | Owner app, Kotlin + Jetpack Compose. Works on the phone alone, or against the server. |
+| `web/`     | The website: home, report, compare, growth, marketing. Next.js static export, embedded in the server binary by `make web`. |
+| `deploy/`  | `deploy.sh` + CloudFormation for AWS. |
 | `server/`  | Go API + Postgres. Runs in Docker locally and on AWS Lambda (Function URL). |
 
 ## Install the app
@@ -27,25 +29,23 @@ curl -H "Authorization: Bearer local-dev-owner-token-change-me" localhost:8080/v
 Tests need a throwaway Postgres: `make test` (uses `TEST_DATABASE_URL`).
 
 ## Deploy to AWS Lambda
-1. Postgres: Neon free tier or RDS. Keep the URL secret.
-2. `make lambda` builds `build/ampli-owner-lambda.zip` (arm64 `bootstrap`; CI uploads it as an artifact too).
-3. Create a Lambda: runtime `provided.al2023`, arch arm64, handler `bootstrap`; env `DATABASE_URL`,
-   `OWNER_TOKEN` (24+ random characters); enable a Function URL (auth NONE; the app sends the token).
-   Set the **timeout to 120 s** (the daily sync calls every platform) and **reserved concurrency to 5**: the public endpoints are open to the internet, and this caps both the
-   bill and the Postgres connections (the server uses at most 2 connections per instance on Lambda).
-4. Seed once from your laptop: `DATABASE_URL=... go run ./cmd/server seed seed`.
-5. Put the Function URL and token in the app's Settings. The app keeps it encrypted with an Android Keystore key
-   and asks for your fingerprint before showing money screens.
-6. Daily sync: EventBridge Scheduler > target this Lambda > payload `{"task":"sync"}` (once a day, 06:00 IST).
-   It pulls ad results (and runs auto-stop rules), AdMob earnings, Play vitals, reviews, refunds and reports.
+1. Postgres: Neon free tier or RDS. Keep the connection string at hand.
+2. `make -C server lambda` builds `server/build/ampli-dashboard-deploy.zip` (Lambda zip, `deploy.sh`, CloudFormation template).
+3. Open [AWS CloudShell](https://console.aws.amazon.com/cloudshell/home?region=ap-south-1) in your own account, upload that zip, then
+   `unzip -o ampli-dashboard-deploy.zip && bash deploy.sh`. No AWS keys touch your computer.
 
-**Secrets in SSM, not plain Lambda env.** Create SecureString parameters `/ampli-owner/DATABASE_URL`,
-`/ampli-owner/OWNER_TOKEN`, `/ampli-owner/TOKEN_KEY`, `/ampli-owner/PLAY_SERVICE_ACCOUNT_JSON`, and the ad secrets
-(`META_APP_SECRET`, `TIKTOK_APP_SECRET`, `GOOGLE_ADS_CLIENT_SECRET`, `GOOGLE_ADS_DEVELOPER_TOKEN`; full list in
-`cmd/server/ssm.go`). Add the *AWS Parameters and Secrets Lambda Extension* layer, set the env `SSM_PREFIX=/ampli-owner/`,
-and give the Lambda role `ssm:GetParameter` on `arn:aws:ssm:ap-south-1:<account>:parameter/ampli-owner/*` plus
-`kms:Decrypt` on the key. Only non-secret settings (PUBLIC_URL, ids, ADMOB_APPS, PLAY_GCS_BUCKET) stay in plain env.
-Never put secrets in the repo or chat.
+The script asks for the Postgres address, creates `OWNER_TOKEN` and `TOKEN_KEY`, requests the certificate, deploys, seeds, runs the first
+sync, and prints the two DNS records and the owner key. Run it again with a new zip to update. Override with `DOMAIN`, `ZONE`, `REGION`,
+`STACK`, `YOUTUBE_CHANNEL_ID`, `PLAY_GCS_BUCKET`.
+
+The website signs in with the owner key and keeps an HttpOnly cookie for 30 days; the Android app uses the same address and key.
+A schedule syncs at 07:30 and 23:45 IST. YouTube numbers use the Data API when
+`/ampli-owner/YOUTUBE_API_KEY` is set (free, recommended); without it they come from the public feed, which often answers 503.
+
+**Secrets in SSM, not plain Lambda env.** The Lambda reads SecureString parameters under `SSM_PREFIX` (`/ampli-owner/`) at start:
+`DATABASE_URL`, `OWNER_TOKEN`, `TOKEN_KEY`, `PLAY_SERVICE_ACCOUNT_JSON`, `YOUTUBE_API_KEY` and the ad secrets (full list in
+`cmd/server/ssm.go`). Its role needs `ssm:GetParameters` on them. After changing one, publish or wait for a cold start.
+Only non-secret settings (PUBLIC_URL, ids, ADMOB_APPS, PLAY_GCS_BUCKET) stay in plain env. Never put secrets in the repo or chat.
 
 **Rotating the owner token.** Set `OWNER_TOKEN_NEXT` to a new value, update the app's Settings, then move the new
 value into `OWNER_TOKEN` and clear `OWNER_TOKEN_NEXT`. Both work in between, so nothing breaks.

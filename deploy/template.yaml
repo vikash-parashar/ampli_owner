@@ -1,0 +1,105 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Ampli Owner server and website - one Lambda behind an HTTP API on its own domain. Run by deploy.sh.
+Parameters:
+  CodeBucket: { Type: String }
+  CodeKey: { Type: String }
+  DomainName: { Type: String }
+  CertificateArn: { Type: String }
+  YouTubeChannelId: { Type: String }
+  PlayBucket: { Type: String, Default: "" }
+  SsmPath: { Type: String, Default: /ampli-owner }
+Resources:
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }]
+      ManagedPolicyArns: [!Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"]
+      Policies:
+        - PolicyName: read-own-secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: ssm:GetParameters, Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SsmPath}/*" }
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub "/aws/lambda/${AWS::StackName}", RetentionInDays: 30 }
+  Function:
+    Type: AWS::Lambda::Function
+    DependsOn: Logs
+    Properties:
+      FunctionName: !Ref AWS::StackName
+      Runtime: provided.al2023
+      Architectures: [arm64]
+      Handler: bootstrap
+      MemorySize: 512
+      Timeout: 120
+      Role: !GetAtt Role.Arn
+      Code: { S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey }
+      Environment:
+        Variables:
+          SSM_PREFIX: !Sub "${SsmPath}/"
+          PUBLIC_URL: !Sub "https://${DomainName}"
+          YOUTUBE_CHANNEL_ID: !Ref YouTubeChannelId
+          PLAY_GCS_BUCKET: !Ref PlayBucket
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties: { Name: !Ref AWS::StackName, ProtocolType: HTTP, DisableExecuteApiEndpoint: true }
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties: { ApiId: !Ref Api, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt Function.Arn, PayloadFormatVersion: "2.0" }
+  Route:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref Api, RouteKey: $default, Target: !Sub "integrations/${Integration}" }
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref Api
+      StageName: $default
+      AutoDeploy: true
+      # Caps the bill and the Postgres connections if someone floods the public address.
+      DefaultRouteSettings: { ThrottlingBurstLimit: 40, ThrottlingRateLimit: 20 }
+  ApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Function
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*"
+  Domain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Properties:
+      DomainName: !Ref DomainName
+      DomainNameConfigurations: [{ CertificateArn: !Ref CertificateArn, EndpointType: REGIONAL, SecurityPolicy: TLS_1_2 }]
+  Mapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    DependsOn: Stage
+    Properties: { ApiId: !Ref Api, DomainName: !Ref Domain, Stage: $default }
+  ScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: scheduler.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: run-sync
+          PolicyDocument: { Version: "2012-10-17", Statement: [{ Effect: Allow, Action: lambda:InvokeFunction, Resource: !GetAtt Function.Arn }] }
+  # Mornings for the day's report, and just before midnight so each day closes with its full numbers.
+  MorningSync:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: cron(30 7 * * ? *)
+      ScheduleExpressionTimezone: Asia/Kolkata
+      FlexibleTimeWindow: { Mode: "OFF" }
+      Target: { Arn: !GetAtt Function.Arn, RoleArn: !GetAtt ScheduleRole.Arn, Input: '{"task":"sync"}' }
+  NightSync:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: cron(45 23 * * ? *)
+      ScheduleExpressionTimezone: Asia/Kolkata
+      FlexibleTimeWindow: { Mode: "OFF" }
+      Target: { Arn: !GetAtt Function.Arn, RoleArn: !GetAtt ScheduleRole.Arn, Input: '{"task":"sync"}' }
+Outputs:
+  DnsTarget: { Value: !GetAtt Domain.RegionalDomainName }
+  FunctionName: { Value: !Ref Function }

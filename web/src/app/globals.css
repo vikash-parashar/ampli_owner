@@ -1,0 +1,38 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --c-ground: 255 247 237; --c-raised: 255 255 255; --c-sunk: 250 240 229; --c-line: 231 222 211;
+  --c-ink: 28 25 23; --c-ink-muted: 87 83 78; --c-ink-faint: 110 103 98;
+  --c-brand-ink: 190 18 60; --c-good: 21 128 61; --c-bad: 185 28 28;
+  --p-mp3: #e11d48; --p-carhub: #0891b2; --p-naukri: #d97706; --p-dnd: #7c3aed; --p-other: #78716c;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --c-ground: 0 0 0; --c-raised: 13 13 15; --c-sunk: 24 24 28; --c-line: 38 38 42;
+  --c-ink: 250 250 250; --c-ink-muted: 171 171 180; --c-ink-faint: 140 140 150;
+  --c-brand-ink: 253 164 175; --c-good: 134 239 172; --c-bad: 252 165 165;
+  --p-other: #8b8b94;
+  color-scheme: dark;
+}
+body { @apply bg-ground font-sans text-ink antialiased; }
+h1, h2, h3 { @apply font-display; text-wrap: balance; }
+:focus-visible { @apply outline outline-2 outline-offset-2 outline-brand; }
+::selection { background: rgb(225 29 72 / 0.25); }
+
+.card { @apply min-w-0 rounded-2xl border border-line bg-raised p-5; }
+.btn { @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full px-5 text-sm font-semibold transition-[transform,background-color] duration-150 active:scale-[.98] disabled:opacity-50; }
+.btn-solid { @apply bg-brand text-white hover:bg-[#be123c]; }
+.btn-line { @apply border border-line bg-raised hover:bg-sunk; }
+.field { @apply h-11 w-full rounded-xl border border-line bg-ground px-3 text-base; }
+.table-wrap { @apply relative -mx-5 overflow-x-auto px-5; }
+.data { @apply w-full border-collapse text-sm; }
+.data th { @apply whitespace-nowrap border-b border-line py-2 pr-4 text-left text-xs font-medium text-ink-muted; }
+.data td { @apply border-b border-line py-3 pr-4 align-middle; }
+.data tr:last-child td { @apply border-b-0; }
+.data .num { @apply text-right tabular-nums; }
+.data th:last-child, .data td:last-child { @apply pr-0; }
+
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
+@media print { .no-print { display: none !important; } body { background: #fff; } }

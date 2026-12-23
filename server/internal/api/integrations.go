@@ -32,10 +32,11 @@ func (s *Server) integrations(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	am, pl := rows["admob"], rows["play"]
+	am, pl, yt := rows["admob"], rows["play"], rows["youtube"]
 	writeJSON(w, http.StatusOK, map[string]integrationView{
-		"admob": {Configured: s.admobReady(), Connected: am.Connected, Account: am.Account, LastSyncAt: am.LastSyncAt, LastError: am.LastError},
-		"play":  {Configured: s.Play != nil, Connected: s.Play != nil, LastSyncAt: pl.LastSyncAt, LastError: pl.LastError},
+		"admob":   {Configured: s.admobReady(), Connected: am.Connected, Account: am.Account, LastSyncAt: am.LastSyncAt, LastError: am.LastError},
+		"play":    {Configured: s.Play != nil, Connected: s.Play != nil, LastSyncAt: pl.LastSyncAt, LastError: pl.LastError},
+		"youtube": {Configured: s.YouTube.Configured(), Connected: s.YouTube.Configured(), LastSyncAt: yt.LastSyncAt, LastError: yt.LastError},
 	})
 }
 
@@ -101,6 +102,7 @@ type SyncResult struct {
 	PlayDays  int      `json:"play_days"`
 	Refunds   int      `json:"refunds"`
 	ExactNet  int64    `json:"exact_net"` // purchases whose net came from Google's earnings report
+	Videos    int      `json:"videos"`    // YouTube videos in today's snapshot
 	Rechecked int      `json:"rechecked"` // unconfirmed purchases Google answered for in this sync
 	Errors    []string `json:"errors"`
 }
@@ -110,6 +112,12 @@ func (s *Server) SyncIntegrations(ctx context.Context) SyncResult {
 	res := SyncResult{Errors: []string{}}
 	today := s.today()
 	add := func(prefix string, err error) { res.Errors = append(res.Errors, prefix+": "+err.Error()) }
+
+	n, err := s.SyncYouTube(ctx)
+	res.Videos = n
+	if err != nil {
+		add("YouTube", err)
+	}
 
 	if s.admobReady() {
 		n, err := s.syncAdMob(ctx, today)

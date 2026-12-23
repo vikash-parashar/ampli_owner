@@ -3,7 +3,6 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -18,6 +17,7 @@ import (
 	"github.com/vikash-parashar/ampli_owner/server/internal/play"
 	"github.com/vikash-parashar/ampli_owner/server/internal/secret"
 	"github.com/vikash-parashar/ampli_owner/server/internal/store"
+	"github.com/vikash-parashar/ampli_owner/server/internal/youtube"
 )
 
 // AuthFailuresPerDay is how many wrong owner tokens one network may send per day.
@@ -40,6 +40,9 @@ type Server struct {
 	AdMob          *admob.Client // ad earnings (reuses the Google OAuth client)
 	PlayBucket     string        // Play Console bulk reports bucket, pubsite_prod_rev_...
 	OwnerTokenNext string        // accepted alongside OwnerToken while rotating it
+
+	YouTube *youtube.Client // the channel's public numbers
+	Web     http.Handler    // the dashboard website; nil serves the API alone
 }
 
 func (s *Server) Handler() http.Handler {
@@ -60,9 +63,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/public/promo/claim", s.publicClaimPromo)
 	mux.HandleFunc("GET /oauth/{platform}/callback", s.oauthCallback)
 
+	// Website sign-in.
+	mux.HandleFunc("GET /v1/web/session", s.webSession)
+	mux.HandleFunc("POST /v1/web/login", s.webLogin)
+	mux.HandleFunc("POST /v1/web/logout", s.webLogout)
+
 	// Owner only.
 	owner := http.NewServeMux()
 	owner.HandleFunc("GET /v1/overview", s.overview)
+	owner.HandleFunc("GET /v1/report", s.report)
 	owner.HandleFunc("GET /v1/tickets", s.listTickets)
 	owner.HandleFunc("POST /v1/tickets", s.createTicket)
 	owner.HandleFunc("GET /v1/tickets/{id}", s.getTicket)
@@ -112,6 +121,10 @@ func (s *Server) Handler() http.Handler {
 	owner.HandleFunc("PUT /v1/guides/{id}", s.saveGuide)
 	mux.Handle("/v1/", s.requireOwner(owner))
 
+	if s.Web != nil {
+		mux.Handle("/", s.Web)
+	}
+
 	return logRequests(methodOverride(mux))
 }
 
@@ -128,13 +141,19 @@ func methodOverride(next http.Handler) http.Handler {
 
 func (s *Server) requireOwner(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		match := func(want string) bool {
-			return want != "" && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+		auth := r.Header.Get("Authorization")
+		if auth == "" && s.sessionOK(r) {
+			if r.Method != http.MethodGet && r.Header.Get(webHeader) == "" {
+				writeErr(w, http.StatusForbidden, "missing "+webHeader+" header")
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
 		}
-		if !ok || !(match(s.OwnerToken) || match(s.OwnerTokenNext)) {
+		if got, ok := strings.CutPrefix(auth, "Bearer "); !ok || !s.ownerMatch(got) {
 			// Throttle guessing: 20 wrong tokens per network per day, then 429 for everyone on it.
-			if allowed, err := s.Store.IPHit(r.Context(), s.hashKey("auth", clientNet(r)), s.today(), AuthFailuresPerDay); err == nil && !allowed {
+			// A request that sends no token at all (a signed-out browser) is not a guess.
+			if auth != "" && s.tooManyGuesses(r) {
 				writeErr(w, http.StatusTooManyRequests, "too many wrong tokens today")
 				return
 			}

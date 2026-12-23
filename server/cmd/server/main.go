@@ -13,12 +13,13 @@
 //	GOOGLE_ADS_CLIENT_ID, GOOGLE_ADS_CLIENT_SECRET, GOOGLE_ADS_DEVELOPER_TOKEN, GOOGLE_ADS_LOGIN_CUSTOMER_ID, GOOGLE_ADS_API_VERSION
 //	PLAY_SERVICE_ACCOUNT_JSON, PLAY_GCS_BUCKET, FX_RATES
 //	ADMOB_APPS ("mp3=ca-app-pub-...~123,naukri=...", uses the Google Ads OAuth client)
+//	YOUTUBE_CHANNEL_ID  channel shown on the website (UC...); YOUTUBE_API_KEY is optional, public pages are read without it
 //	OWNER_TOKEN_NEXT  a second accepted owner token while rotating OWNER_TOKEN
 //	SSM_PREFIX        read secrets from SSM SecureString parameters <prefix><NAME> (see ssm.go)
 //
 // `server seed <dir>` loads checklist.json, guides.json and features.json from dir and exits.
 // `server sync` pulls ad results, AdMob and Google Play once and exits (for a cron or scheduled task).
-// On Lambda, an EventBridge Scheduler event with the payload {"task":"sync"} does the same.
+// On Lambda, an EventBridge Scheduler event with the payload {"task":"sync"} does the same; {"task":"seed"} seeds.
 package main
 
 import (
@@ -42,6 +43,8 @@ import (
 	"github.com/vikash-parashar/ampli_owner/server/internal/play"
 	"github.com/vikash-parashar/ampli_owner/server/internal/secret"
 	"github.com/vikash-parashar/ampli_owner/server/internal/store"
+	"github.com/vikash-parashar/ampli_owner/server/internal/web"
+	"github.com/vikash-parashar/ampli_owner/server/internal/youtube"
 )
 
 func main() {
@@ -95,7 +98,7 @@ func run() error {
 	h := srv.Handler()
 
 	if onLambda {
-		lambda.StartWithOptions(scheduled{http: algnhsa.New(h, nil), srv: srv})
+		lambda.StartWithOptions(scheduled{http: algnhsa.New(h, &algnhsa.Options{BinaryContentTypes: []string{"*/*"}}), srv: srv})
 		return nil
 	}
 
@@ -122,12 +125,12 @@ func syncAll(ctx context.Context, srv *api.Server) map[string]any {
 	n, problems := srv.SyncAds(ctx, true)
 	res := srv.SyncIntegrations(ctx)
 	out := map[string]any{"ad_accounts": n, "admob_days": res.AdMobDays, "vitals": res.Vitals, "reviews": res.Reviews,
-		"play_days": res.PlayDays, "refunds": res.Refunds, "errors": append(problems, res.Errors...)}
+		"play_days": res.PlayDays, "videos": res.Videos, "refunds": res.Refunds, "errors": append(problems, res.Errors...)}
 	slog.Info("synced", "result", out)
 	return out
 }
 
-// scheduled routes {"task":"sync"} events to the sync and everything else (Function URL requests) to HTTP.
+// scheduled routes {"task":"sync"} and {"task":"seed"} events (only AWS callers can send them) to their job and everything else (Function URL requests) to HTTP.
 type scheduled struct {
 	http lambda.Handler
 	srv  *api.Server
@@ -137,8 +140,16 @@ func (h scheduled) Invoke(ctx context.Context, payload []byte) ([]byte, error) {
 	var ev struct {
 		Task string `json:"task"`
 	}
-	if json.Unmarshal(payload, &ev) == nil && ev.Task == "sync" {
-		return json.Marshal(syncAll(ctx, h.srv))
+	if json.Unmarshal(payload, &ev) == nil {
+		switch ev.Task {
+		case "sync":
+			return json.Marshal(syncAll(ctx, h.srv))
+		case "seed": // the zip carries the seed folder; Lambda starts in the zip's root
+			if err := seed(ctx, h.srv.Store, "seed"); err != nil {
+				return nil, err
+			}
+			return []byte(`"done"`), nil
+		}
 	}
 	return h.http.Invoke(ctx, payload)
 }
@@ -146,8 +157,8 @@ func (h scheduled) Invoke(ctx context.Context, payload []byte) ([]byte, error) {
 // newServer reads the optional ads and Play settings from the environment.
 func newServer(st *store.Store) (*api.Server, error) {
 	env := os.Getenv
-	s := &api.Server{Store: st, OwnerToken: env("OWNER_TOKEN"), OwnerTokenNext: env("OWNER_TOKEN_NEXT"), PublicURL: env("PUBLIC_URL"),
-		PlayBucket: env("PLAY_GCS_BUCKET"), AdMob: admob.New(env("GOOGLE_ADS_CLIENT_ID"), env("GOOGLE_ADS_CLIENT_SECRET"), env("ADMOB_APPS")), Platforms: map[string]ads.Platform{
+	s := &api.Server{Store: st, Now: time.Now, OwnerToken: env("OWNER_TOKEN"), OwnerTokenNext: env("OWNER_TOKEN_NEXT"), PublicURL: env("PUBLIC_URL"),
+		PlayBucket: env("PLAY_GCS_BUCKET"), Web: web.Handler(), YouTube: youtube.New(env("YOUTUBE_CHANNEL_ID"), env("YOUTUBE_API_KEY")), AdMob: admob.New(env("GOOGLE_ADS_CLIENT_ID"), env("GOOGLE_ADS_CLIENT_SECRET"), env("ADMOB_APPS")), Platforms: map[string]ads.Platform{
 			"meta":   ads.NewMeta(env("META_APP_ID"), env("META_APP_SECRET"), env("META_PAGE_ID"), env("META_PROMOTED_APPS"), env("META_GRAPH_VERSION")),
 			"tiktok": ads.NewTikTok(env("TIKTOK_APP_ID"), env("TIKTOK_APP_SECRET"), env("TIKTOK_PROMOTED_APPS")),
 			"google": ads.NewGoogle(env("GOOGLE_ADS_CLIENT_ID"), env("GOOGLE_ADS_CLIENT_SECRET"), env("GOOGLE_ADS_DEVELOPER_TOKEN"),
@@ -197,7 +208,57 @@ func seed(ctx context.Context, st *store.Store, dir string) error {
 	if err != nil {
 		return err
 	}
+	if err := seedYouTube(ctx, st, filepath.Join(dir, "youtube.json")); err != nil {
+		return err
+	}
 	slog.Info("seeded", "checklist", len(items), "guides", len(guides), "features", added)
+	return nil
+}
+
+// seedYouTube loads the snapshots taken before this server existed; days already stored win.
+func seedYouTube(ctx context.Context, st *store.Store, path string) error {
+	var in struct {
+		Channel []struct {
+			Day         string `json:"day"`
+			Subscribers int64  `json:"subscribers"`
+			Views       int64  `json:"views"`
+			Videos      int64  `json:"videos"`
+		} `json:"channel"`
+		Videos []struct {
+			ID        string    `json:"id"`
+			Title     string    `json:"title"`
+			Published time.Time `json:"published"`
+			Days      []struct {
+				Day   string `json:"day"`
+				Views int64  `json:"views"`
+				Likes int64  `json:"likes"`
+			} `json:"days"`
+		} `json:"videos"`
+	}
+	if err := readJSON(path, &in); err != nil {
+		return err
+	}
+	for _, c := range in.Channel {
+		day, err := time.Parse(time.DateOnly, c.Day)
+		if err != nil {
+			return err
+		}
+		if err := st.SeedYouTubeDay(ctx, store.YTChannelDay{Day: day, Subscribers: &c.Subscribers, VideoViews: c.Views, Videos: c.Videos}); err != nil {
+			return err
+		}
+	}
+	for _, v := range in.Videos {
+		for _, d := range v.Days {
+			day, err := time.Parse(time.DateOnly, d.Day)
+			if err != nil {
+				return err
+			}
+			if err := st.SeedYouTubeVideo(ctx, store.YTVideo{ID: v.ID, Title: v.Title, Product: youtube.Product(v.Title), Published: v.Published},
+				store.YTVideoDay{VideoID: v.ID, Day: day, Views: d.Views, Likes: d.Likes}); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 

@@ -1,2 +1,4 @@
 build/
 .env
+internal/web/dist/*
+!internal/web/dist/.gitkeep

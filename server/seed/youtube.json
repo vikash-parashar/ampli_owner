@@ -1,0 +1,94 @@
+{
+ "channel": [
+  {
+   "day": "2026-12-19",
+   "subscribers": 1,
+   "views": 1245,
+   "videos": 2
+  },
+  {
+   "day": "2026-12-20",
+   "subscribers": 1,
+   "views": 1245,
+   "videos": 2
+  },
+  {
+   "day": "2026-12-21",
+   "subscribers": 1,
+   "views": 1246,
+   "videos": 2
+  },
+  {
+   "day": "2026-12-22",
+   "subscribers": 1,
+   "views": 1251,
+   "videos": 3
+  },
+  {
+   "day": "2026-12-23",
+   "subscribers": 1,
+   "views": 1436,
+   "videos": 4
+  }
+ ],
+ "videos": [
+  {
+   "id": "AzLo4yFrH3U",
+   "title": "Level 100: don't look back 🦖 | Do Not Die #shorts",
+   "published": "2026-12-19T00:00:00+05:30",
+   "days": [
+    {
+     "day": "2026-12-19",
+     "views": 1232,
+     "likes": 0
+    },
+    {
+     "day": "2026-12-23",
+     "views": 1233,
+     "likes": 5
+    }
+   ]
+  },
+  {
+   "id": "iwAyu65jvgA",
+   "title": "POV: dost bola \"ye game toh easy hai\" 😂 | Do Not Die #shorts",
+   "published": "2026-12-22T00:00:00+05:30",
+   "days": [
+    {
+     "day": "2026-12-23",
+     "views": 184,
+     "likes": 0
+    }
+   ]
+  },
+  {
+   "id": "gmwMEAwlEuY",
+   "title": "No sign-up. No monthly fee. Just your music 🎧 | Ampli #shorts",
+   "published": "2026-12-17T00:00:00+05:30",
+   "days": [
+    {
+     "day": "2026-12-19",
+     "views": 13,
+     "likes": 0
+    },
+    {
+     "day": "2026-12-23",
+     "views": 13,
+     "likes": 0
+    }
+   ]
+  },
+  {
+   "id": "eKtHK3DTuxE",
+   "title": "Ye Game Mujhe TROLL Kar Raha Hai 😭 | DO NOT DIE (Level 1 to Level 100)",
+   "published": "2026-12-21T00:00:00+05:30",
+   "days": [
+    {
+     "day": "2026-12-23",
+     "views": 6,
+     "likes": 0
+    }
+   ]
+  }
+ ]
+}
